@@ -134,8 +134,8 @@ class RentalAgencyTest {
         }
 
         @Test
-        void withoutTurnaroundACarReturnedAtTenCanLeaveAgainAtTen() {
-            var agency = new RentalAgency(new Fleet(Map.of(CarType.SEDAN, 1)), NOW, Turnaround.NONE);
+        void withoutRulesACarReturnedAtTenCanLeaveAgainAtTen() {
+            var agency = new RentalAgency(new Fleet(Map.of(CarType.SEDAN, 1)), NOW, RentalRules.NONE);
             confirmed(agency.reserve(CarType.SEDAN, march(10, 10), 2));   // back on the 12th at 10:00
             confirmed(agency.reserve(CarType.SEDAN, march(12, 10), 1));
             confirmed(agency.reserve(CarType.SEDAN, march(8, 10), 2));    // back on the 10th at 10:00
@@ -179,7 +179,7 @@ class RentalAgencyTest {
 
     @Nested
     @DisplayName("Cleaning (1 h) and a margin for late returns (1 h) after every rental")
-    class Turnarounds {
+    class CleaningAndLateMargin {
 
         @Test
         void aCarReturnedAtTenIsFreeAgainAtTwelve() {
@@ -191,7 +191,7 @@ class RentalAgencyTest {
         }
 
         @Test
-        void theNewRentalNeedsTheTurnaroundToo() {
+        void theNewRentalNeedsCleaningAndMarginToo() {
             // a rental that would end at 10:00 cannot be squeezed in before a pickup at 11:00
             var agency = agency(1, 0, 0);
             confirmed(agency.reserve(CarType.SEDAN, march(12, 11), 1));
@@ -201,7 +201,7 @@ class RentalAgencyTest {
 
         @Test
         void theTimesCanBeSetPerOffice() {
-            var slow = new Turnaround(Duration.ofHours(2), Duration.ofHours(2));
+            var slow = new RentalRules(Duration.ofHours(2), Duration.ofHours(2), Duration.ofHours(1));
             var agency = new RentalAgency(new Fleet(Map.of(CarType.VAN, 1)), NOW, slow);
             confirmed(agency.reserve(CarType.VAN, march(10, 10), 1));
             rejected(agency.reserve(CarType.VAN, march(11, 13), 1), Reason.NO_CAR_AVAILABLE);
@@ -210,7 +210,7 @@ class RentalAgencyTest {
 
         @Test
         void negativeTimesAreRefused() {
-            assertThrows(IllegalArgumentException.class, () -> new Turnaround(Duration.ofHours(-1), Duration.ZERO));
+            assertThrows(IllegalArgumentException.class, () -> new RentalRules(Duration.ofHours(-1), Duration.ZERO, Duration.ZERO));
         }
     }
 
@@ -249,8 +249,7 @@ class RentalAgencyTest {
     class Peak {
 
         private static Reservation van(int fromDay, int toDay) {
-            return new Reservation(java.util.UUID.randomUUID(), CarType.VAN,
-                    new RentalPeriod(at(fromDay), at(toDay)));
+            return Reservation.newReservation(CarType.VAN, new RentalPeriod(at(fromDay), at(toDay)));
         }
 
         private static Instant at(int day) {
@@ -261,19 +260,19 @@ class RentalAgencyTest {
         void onlyTheAskedPeriodCounts() {
             // three vans out on the 1st-3rd, but we ask about the 5th-7th: nothing in use there
             var list = List.of(van(1, 3), van(1, 3), van(1, 3), van(6, 8));
-            assertEquals(1, CarPool.peakInUse(list, new RentalPeriod(at(5), at(7)), Duration.ZERO));
+            assertEquals(1, CarPool.peakInUse(list, new RentalPeriod(at(5), at(7))));
         }
 
         @Test
         void touchingEndsDoNotAddUp() {
             var list = List.of(van(1, 3), van(3, 5), van(5, 7));
-            assertEquals(1, CarPool.peakInUse(list, new RentalPeriod(at(1), at(7)), Duration.ZERO));
+            assertEquals(1, CarPool.peakInUse(list, new RentalPeriod(at(1), at(7))));
         }
 
         @Test
         void nestedPeriodsAddUp() {
             var list = List.of(van(1, 10), van(2, 9), van(3, 4), van(5, 6));
-            assertEquals(3, CarPool.peakInUse(list, new RentalPeriod(at(1), at(10)), Duration.ZERO));
+            assertEquals(3, CarPool.peakInUse(list, new RentalPeriod(at(1), at(10))));
         }
     }
 }
