@@ -202,8 +202,7 @@ so its cost grows with history, not with the number of cars. For a larger worklo
 1. **Measure first:** response times, the number of reservations scanned per request and time spent waiting
    for each pool lock.
 2. **If historical scans dominated:** move finished reservations (returned and cleaned, no-shows, past) out of
-   the pool into an archive, so a check only scans current and future bookings. About 20 lines; `find` would
-   also look in the archive.
+   the pool into an archive, so a check only scans current and future bookings.
 3. **At a real scale:** reservations in a database with an index on the blocked period, so the database returns
    only the bookings that overlap the requested window. No hand-written interval tree.
 
