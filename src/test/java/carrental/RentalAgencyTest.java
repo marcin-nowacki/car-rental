@@ -261,19 +261,19 @@ class RentalAgencyTest {
         void onlyTheAskedPeriodCounts() {
             // three vans out on the 1st-3rd, but we ask about the 5th-7th: nothing in use there
             var list = List.of(van(1, 3), van(1, 3), van(1, 3), van(6, 8));
-            assertEquals(1, RentalAgency.peakInUse(list, new RentalPeriod(at(5), at(7)), Duration.ZERO));
+            assertEquals(1, CarPool.peakInUse(list, new RentalPeriod(at(5), at(7)), Duration.ZERO));
         }
 
         @Test
         void touchingEndsDoNotAddUp() {
             var list = List.of(van(1, 3), van(3, 5), van(5, 7));
-            assertEquals(1, RentalAgency.peakInUse(list, new RentalPeriod(at(1), at(7)), Duration.ZERO));
+            assertEquals(1, CarPool.peakInUse(list, new RentalPeriod(at(1), at(7)), Duration.ZERO));
         }
 
         @Test
         void nestedPeriodsAddUp() {
             var list = List.of(van(1, 10), van(2, 9), van(3, 4), van(5, 6));
-            assertEquals(3, RentalAgency.peakInUse(list, new RentalPeriod(at(1), at(10)), Duration.ZERO));
+            assertEquals(3, CarPool.peakInUse(list, new RentalPeriod(at(1), at(10)), Duration.ZERO));
         }
     }
 }

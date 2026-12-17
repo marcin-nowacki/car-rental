@@ -20,7 +20,7 @@ at every moment of its period, fewer reservations of that type are running than 
 
 Counting the reservations that overlap the new period is the obvious approach, and it is wrong. With 2 vans,
 one rented 10th–12th and one 14th–16th, a rental 11th–15th overlaps both, yet at no moment are more than
-2 vans out. `RentalAgency.peakInUse` finds the highest number of cars out at once and accepts the request only if that
+2 vans out. `CarPool.peakInUse` finds the highest number of cars out at once and accepts the request only if that
 peak is below the fleet size. The number of cars out only changes at a pickup or a return, so only those moments
 are checked (a sweep line over the start and end points, sorted by time), not every minute.
 
@@ -52,6 +52,13 @@ Both values can be set per office (`new RentalAgency(fleet, clock, turnaround)`)
 If a customer is more than 1 hour late, the next customer of that type must be given another car; that is a
 job for the staff (another car, an upgrade, a phone call), not something this system can prevent.
 Tests: the `Turnarounds` group.
+
+### 5. Structure
+
+`RentalAgency` only directs requests: it turns "date, time, days" into a period in the office's time zone,
+refuses a start in the past, and hands the rest to the `CarPool` of that type. A `CarPool` owns everything about
+one car type: the number of cars, its reservations, its lock and the peak calculation. The reservations are
+private to the pool, so nothing can read or change them without the lock.
 
 ### Smaller decisions
 

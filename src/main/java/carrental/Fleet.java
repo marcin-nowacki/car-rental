@@ -3,7 +3,7 @@ package carrental;
 import java.util.EnumMap;
 import java.util.Map;
 
-/** How many cars of each type the rental office has. Immutable; a type that is not listed has 0 cars. */
+/** How many cars of each type the rental office has, as given at the start. Immutable; a type that is not listed has 0 cars. */
 public final class Fleet {
 
     private final Map<CarType, Integer> cars;
