@@ -172,7 +172,11 @@ Each of these is real, but would add breadth rather than depth. How I would do t
 - **Limits:** how far ahead and how long a rental may be.
 - **Picking a specific car** (licence plate): then the peak rule is no longer enough, and cars would have to be
   assigned at booking time.
-- Customers, prices, payment, several locations.
+- **Several branches.** Assumed here: one location. More branches without one-way rentals work with today's
+  design: one `RentalAgency` per branch, each with its own pools and locks. The real change is a one-way rental
+  (pick up in A, return in B): the car then moves from A's pool to B's, so B's free cars depend on returns
+  from other branches, and the staff may move cars between branches.
+- Customers, prices, payment.
 
 ## Known limitations
 
