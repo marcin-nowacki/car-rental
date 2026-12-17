@@ -98,6 +98,30 @@ class RentalAgencyTest {
         }
 
         @Test
+        void aStartTimeThatDoesNotExistIsRefused() {
+            // 28 March 2027: clocks jump from 02:00 to 03:00 in Berlin, so 02:30 never happens
+            assertThrows(IllegalArgumentException.class,
+                    () -> RentalPeriod.of(LocalDateTime.of(2027, 3, 28, 2, 30), 1, BERLIN));
+            var agency = agency(1, 1, 1);   // the agency passes it on, for booking and for the count
+            assertThrows(IllegalArgumentException.class, () -> agency.reserve(CarType.VAN, march(28, 2, 30), 1));
+            assertThrows(IllegalArgumentException.class, () -> agency.available(CarType.VAN, march(28, 2, 30), 1));
+        }
+
+        @Test
+        void aStartTimeThatHappensTwiceMeansTheFirstOne() {
+            // 31 October 2027: clocks go back from 03:00 to 02:00, so 02:30 happens twice; the first is summer time
+            RentalPeriod p = RentalPeriod.of(LocalDateTime.of(2027, 10, 31, 2, 30), 1, BERLIN);
+            assertEquals(Instant.parse("2027-10-31T00:30:00Z"), p.start());
+        }
+
+        @Test
+        void anEndTimeThatDoesNotExistMovesForwardByTheSkippedHour() {
+            // 27 March 02:30 + 1 day would be 28 March 02:30, which does not exist: Java moves it to 03:30
+            RentalPeriod p = RentalPeriod.of(LocalDateTime.of(2027, 3, 27, 2, 30), 1, BERLIN);
+            assertEquals(LocalDateTime.of(2027, 3, 28, 3, 30).atZone(BERLIN).toInstant(), p.end());
+        }
+
+        @Test
         void oneDayAcrossTheAutumnClockChangeLasts25Hours() {
             // In Berlin, 31 October 2027 is 25 hours long (summer time ends). One rental day still ends at 10:00.
             RentalPeriod p = RentalPeriod.of(LocalDateTime.of(2027, 10, 30, 10, 0), 1, BERLIN);
@@ -144,7 +168,7 @@ class RentalAgencyTest {
 
         @Test
         void withoutRulesACarReturnedAtTenCanLeaveAgainAtTen() {
-            var agency = new RentalAgency(new Fleet(Map.of(CarType.SEDAN, 1)), NOW, RentalRules.NONE);
+            var agency = new RentalAgency(new Fleet(Map.of(CarType.SEDAN, 1)), NOW, RentalRules.NO_BUFFER);
             confirmed(agency.reserve(CarType.SEDAN, march(10, 10), 2));   // back on the 12th at 10:00
             confirmed(agency.reserve(CarType.SEDAN, march(12, 10), 1));
             confirmed(agency.reserve(CarType.SEDAN, march(8, 10), 2));    // back on the 10th at 10:00

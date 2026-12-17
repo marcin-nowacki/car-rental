@@ -53,7 +53,12 @@ The same lock decides when a cancel and a pickup of one reservation arrive toget
 - Periods are **half-open** `[start, end)`: a car free again at 12:00 can leave at 12:00.
 - Stored as `Instant`, so comparing two periods never depends on time zones.
 - "N days" is counted in the office's time zone. One day across the spring clock change still ends at the same
-  local time, even though that day has only 23 hours. Test: `oneDayAcrossTheClockChangeEndsAtTheSameLocalTime`.
+  local time, even though that day has only 23 hours (and 25 in autumn).
+  Tests: `oneDayAcrossTheClockChangeEndsAtTheSameLocalTime`, `oneDayAcrossTheAutumnClockChangeLasts25Hours`.
+- A pickup time that does not exist (02:30 on the spring change day) throws `IllegalArgumentException`, like
+  other invalid input: a booking form should not offer that time. A time that happens twice (02:30 on the
+  autumn change day) means the first one. If the *end* falls into the skipped time, Java moves it forward by
+  the length of the gap (in Berlin 02:30 becomes 03:30).
 - "Now" comes from an injected `Clock`, so the tests give the same result every time.
 
 ### 4. When is a car really away?
@@ -85,6 +90,10 @@ Rules between the steps:
 - **Pickup** works from the start until 1 hour after it (the no-show limit), and never at or after the agreed
   end. `pickUp` checks this itself, so it does not depend on the scheduler having run. A late attempt is refused
   without changing anything; `releaseNoShows()` marks the no-show.
+
+**Request timing.** For pickup and cancellation, the agency records the request time before waiting for the
+pool lock. That timestamp determines whether the request met the deadline. The pool checks the current
+reservation state under the lock, so a cancellation or no-show already recorded still takes effect.
 
 The three times are `RentalRules` (assumption: **1 hour each**) and can be set per office. Cleaning can also
 differ per car type, for example a van that takes longer:
@@ -143,7 +152,7 @@ classDiagram
 
 - `RentalAgency` only directs requests: it turns "date, time, days" into a period in the office's time zone,
   takes "now" from the clock, and passes the rest to the `CarPool` of that type.
-- A `CarPool` owns everything about one car type: the number of cars, the reservations, the broken cars, the
+- A `CarPool` owns everything about one car type: the number of cars, the reservations, the
   lock and the count. Its data is private, so nothing can read or change it without the lock.
 - `Reservation` is immutable. A step (pickup, return, no-show) creates a new one, and only the allowed steps
   exist: returning a car that was never picked up throws.
@@ -151,7 +160,8 @@ classDiagram
 ### Smaller decisions
 
 - "No car free" is a **value** (`ReservationResult`, a sealed interface), not an exception. It is a normal
-  business answer, and the compiler makes the caller handle both cases. Wrong input (0 days, null) or a wrong
+  business answer. A sealed result type lets the compiler check that a switch expression covers every
+  permitted outcome without a default branch. Wrong input (0 days, null) or a wrong
   step (pickup twice) throws, because that is a bug in the caller.
 - No-shows are released by `releaseNoShows()`, meant to run every few minutes from a scheduler. Until it runs,
   such a car stays blocked a little longer: the safe side.
@@ -180,6 +190,23 @@ Each of these is real, but would add breadth rather than depth. How I would do t
   from other branches, and the staff may move cars between branches.
 - Customers, prices, payment.
 
+## Scope and performance
+
+I assumed a single rental office with roughly 20 cars and modest request volume. I prioritized correctness
+and readability. Availability checks reuse the same booking rules as reservations, at the cost of creating a
+temporary reservation and generating a UUID. I haven't benchmarked this implementation.
+
+Even a small fleet can accumulate a long booking history: today every check scans all reservations of the type,
+so its cost grows with history, not with the number of cars. For a larger workload, in this order:
+
+1. **Measure first:** response times, the number of reservations scanned per request and time spent waiting
+   for each pool lock.
+2. **If historical scans dominated:** move finished reservations (returned and cleaned, no-shows, past) out of
+   the pool into an archive, so a check only scans current and future bookings. About 20 lines; `find` would
+   also look in the archive.
+3. **At a real scale:** reservations in a database with an index on the blocked period, so the database returns
+   only the bookings that overlap the requested window. No hand-written interval tree.
+
 ## Known limitations
 
 - **One process, in memory.** The lock only protects one JVM, and data is lost on restart.
@@ -188,8 +215,7 @@ Each of these is real, but would add breadth rather than depth. How I would do t
   is the staff's job (see above).
 - **Lock per type** handles all bookings of one type one after another. Fine for one office; a busy system
   would lock per type *and* location, or let the database decide (below).
-- **The count reads all of a type's reservations** (O(n log n)). Old reservations are never removed; a real
-  system would only load the ones that overlap the asked period (an index on start and end).
+- **The count reads all of a type's reservations** (O(n log n)); old ones are never removed (see above).
 
 ## How this would look in production
 

@@ -12,7 +12,9 @@ import java.util.Objects;
  *
  * <p>Stored as {@link Instant}s (points on the global timeline), so comparisons never depend on time zones.
  * The length in days is applied in the rental office's zone, so "1 day" from 10:00 ends at 10:00 the next
- * calendar day, even when the clocks change in between (that day then has 23 or 25 hours).
+ * calendar day, even when the clocks change in between (that day then has 23 or 25 hours). One exception: if
+ * the end time does not exist that day (it falls into the hour skipped in spring), Java moves it forward by
+ * the length of the gap (in Berlin one hour: 02:30 becomes 03:30).
  */
 public record RentalPeriod(Instant start, Instant end) {
 
@@ -24,10 +26,20 @@ public record RentalPeriod(Instant start, Instant end) {
         }
     }
 
-    /** {@code days} calendar days from {@code start}, as local time in {@code zone}. */
+    /**
+     * {@code days} calendar days from {@code start}, as local time in {@code zone}.
+     *
+     * <p>A start time that does not exist (skipped when the clocks go forward) is refused, because nobody can
+     * pick a car up then. A start time that exists twice (when the clocks go back) means the first of the two.
+     *
+     * @throws IllegalArgumentException when {@code days} is less than 1 or {@code start} does not exist in {@code zone}
+     */
     public static RentalPeriod of(LocalDateTime start, int days, ZoneId zone) {
         if (days < 1) {
             throw new IllegalArgumentException("days must be at least 1, was " + days);
+        }
+        if (zone.getRules().getValidOffsets(start).isEmpty()) {
+            throw new IllegalArgumentException(start + " does not exist in " + zone + " (clocks go forward)");
         }
         var from = start.atZone(zone);
         return new RentalPeriod(from.toInstant(), from.plusDays(days).toInstant());

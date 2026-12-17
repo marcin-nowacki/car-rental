@@ -26,8 +26,8 @@ import java.util.Objects;
 public record RentalRules(Duration cleaning, Duration lateReturn, Duration noShowAfter, Map<CarType, Duration> cleaningByType) {
 
     public static final RentalRules STANDARD = new RentalRules(Duration.ofHours(1), Duration.ofHours(1), Duration.ofHours(1));
-    /** No time between rentals (no cleaning, no late margin); for tests of the bare boundaries. */
-    public static final RentalRules NONE = new RentalRules(Duration.ZERO, Duration.ZERO, Duration.ofHours(1));
+    /** No cleaning and no late margin, so rentals can follow back to back; the 1 hour pickup limit stays. */
+    public static final RentalRules NO_BUFFER = new RentalRules(Duration.ZERO, Duration.ZERO, Duration.ofHours(1));
 
     /** The same cleaning time for every type. */
     public RentalRules(Duration cleaning, Duration lateReturn, Duration noShowAfter) {

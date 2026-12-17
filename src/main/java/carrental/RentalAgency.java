@@ -56,7 +56,8 @@ public final class RentalAgency {
     /**
      * Reserves one car of {@code type} from {@code start} (local time of the office) for {@code days} days.
      *
-     * @throws IllegalArgumentException when {@code days} is less than 1
+     * @throws IllegalArgumentException when {@code days} is less than 1, or {@code start} does not exist in the
+     *                                  office's time zone (skipped when the clocks go forward)
      */
     public ReservationResult reserve(CarType type, LocalDateTime start, int days) {
         Objects.requireNonNull(type, "type");
@@ -89,7 +90,14 @@ public final class RentalAgency {
         return type == null ? Optional.empty() : pools.get(type).find(id);
     }
 
-    /** How many cars of {@code type} are still free for the whole of this rental (0 when none). */
+    /**
+     * How many cars of {@code type} are free for the whole of this rental (0 when none), counted from the
+     * reservations stored right now. It does not check whether the start is in the past, and it does not promise
+     * that a later {@link #reserve} succeeds: someone else may book in between. Not a history report either: it
+     * shows the current state (cancelled reservations are removed, no-shows hold no car).
+     *
+     * @throws IllegalArgumentException for the same invalid input as {@link #reserve}
+     */
     public int available(CarType type, LocalDateTime start, int days) {
         return pools.get(type).free(RentalPeriod.of(start, days, zone));
     }
