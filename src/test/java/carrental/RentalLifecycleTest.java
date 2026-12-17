@@ -163,6 +163,44 @@ class RentalLifecycleTest {
     }
 
     @Nested
+    @DisplayName("Cleaning time per car type")
+    class CleaningPerType {
+
+        @Test
+        void aVanCanTakeLongerToCleanThanTheOthers() {
+            var rules = RentalRules.STANDARD.withCleaning(CarType.VAN, java.time.Duration.ofHours(3));
+            var agency = new RentalAgency(new Fleet(Map.of(CarType.VAN, 1, CarType.SEDAN, 1)), clock, rules);
+            confirmed(agency.reserve(CarType.VAN, march(10, 10, 0), 1));     // van back 11th 10:00, +1 h margin +3 h cleaning
+            confirmed(agency.reserve(CarType.SEDAN, march(10, 10, 0), 1));   // sedan: +1 h margin +1 h cleaning (default)
+            assertInstanceOf(Rejected.class, agency.reserve(CarType.VAN, march(11, 13, 59), 1));
+            confirmed(agency.reserve(CarType.VAN, march(11, 14, 0), 1));
+            confirmed(agency.reserve(CarType.SEDAN, march(11, 12, 0), 1));
+        }
+
+        @Test
+        void anEarlyReturnUsesTheTypesOwnCleaningTime() {
+            var rules = RentalRules.STANDARD.withCleaning(CarType.VAN, java.time.Duration.ofHours(3));
+            var agency = new RentalAgency(new Fleet(Map.of(CarType.VAN, 1)), clock, rules);
+            Reservation r = confirmed(agency.reserve(CarType.VAN, march(10, 9, 0), 5));
+            clock.set(march(10, 9, 0));
+            agency.pickUp(r.id());
+            clock.set(march(12, 15, 0));
+            agency.returnCar(r.id());
+            assertInstanceOf(Rejected.class, agency.reserve(CarType.VAN, march(12, 17, 59), 1));
+            confirmed(agency.reserve(CarType.VAN, march(12, 18, 0), 1));
+        }
+
+        @Test
+        void typesWithoutTheirOwnTimeUseTheDefault() {
+            var rules = RentalRules.STANDARD.withCleaning(CarType.VAN, java.time.Duration.ofHours(3));
+            assertEquals(java.time.Duration.ofHours(3), rules.cleaningFor(CarType.VAN));
+            assertEquals(java.time.Duration.ofHours(1), rules.cleaningFor(CarType.SUV));
+            assertEquals(java.time.Duration.ofHours(1), RentalRules.STANDARD.cleaningFor(CarType.VAN));   // the original is unchanged
+            assertThrows(IllegalArgumentException.class, () -> rules.withCleaning(CarType.SUV, java.time.Duration.ofHours(-1)));
+        }
+    }
+
+    @Nested
     @DisplayName("A car that breaks")
     class OutOfService {
 

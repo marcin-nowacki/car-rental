@@ -66,9 +66,9 @@ public record Reservation(UUID id, CarType type, RentalPeriod period, Status sta
     Optional<RentalPeriod> blocks(RentalRules rules) {
         return switch (status) {
             case RESERVED, PICKED_UP -> Optional.of(new RentalPeriod(period.start(),
-                    period.end().plus(rules.lateReturn()).plus(rules.cleaning())));
+                    period.end().plus(rules.lateReturn()).plus(rules.cleaningFor(type))));
             case RETURNED -> {
-                Instant free = returnedAt.plus(rules.cleaning());
+                Instant free = returnedAt.plus(rules.cleaningFor(type));
                 yield free.isAfter(period.start()) ? Optional.of(new RentalPeriod(period.start(), free)) : Optional.empty();
             }
             case NO_SHOW -> Optional.empty();

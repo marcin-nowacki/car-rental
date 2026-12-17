@@ -72,7 +72,10 @@ How long a reservation keeps a car away from other customers (`Reservation.block
 | RETURNED | real return + 1 h cleaning (an early return frees the car early; no lateness margin is needed, the car is here) |
 | NO_SHOW | not at all: the car goes back to the pool |
 
-The three times are `RentalRules` (assumption: **1 hour each**) and can be set per office.
+The three times are `RentalRules` (assumption: **1 hour each**) and can be set per office. Cleaning can also
+differ per car type, for example a van that takes longer:
+`RentalRules.STANDARD.withCleaning(CarType.VAN, Duration.ofHours(2))`. Types without their own value use the
+default.
 A customer more than 1 hour late means the next customer needs another car. That is a job for the staff
 (another car, an upgrade, a phone call), not something this system can prevent.
 
@@ -121,7 +124,9 @@ classDiagram
     }
     class RentalRules {
         <<record>>
-        cleaning, lateReturn, noShowAfter
+        cleaning, lateReturn, noShowAfter, cleaningByType
+        +withCleaning(type, time) RentalRules
+        +cleaningFor(type) Duration
     }
     class ReservationResult {
         <<sealed>>
@@ -176,8 +181,6 @@ Each of these is real, but would add breadth rather than depth. How I would do t
   would lock per type *and* location, or let the database decide (below).
 - **The count reads all of a type's reservations** (O(n log n)). Old reservations are never removed; a real
   system would only load the ones that overlap the asked period (an index on start and end).
-- **One set of times for all car types.** A van may need longer to clean than a sedan; a value per type is a
-  small change.
 
 ## How this would look in production
 

@@ -1,6 +1,9 @@
 package carrental;
 
 import java.time.Duration;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -15,19 +18,43 @@ import java.util.Objects;
  *       reservation, and the car goes back to the pool.</li>
  * </ul>
  * Our assumption ({@link #STANDARD}): 1 hour each.
+ *
+ * <p>Cleaning can differ per car type (a van may take longer): {@code STANDARD.withCleaning(CarType.VAN,
+ * Duration.ofHours(2))}. Types without their own value use the default {@code cleaning}.
  */
-public record RentalRules(Duration cleaning, Duration lateReturn, Duration noShowAfter) {
+public record RentalRules(Duration cleaning, Duration lateReturn, Duration noShowAfter, Map<CarType, Duration> cleaningByType) {
 
     public static final RentalRules STANDARD = new RentalRules(Duration.ofHours(1), Duration.ofHours(1), Duration.ofHours(1));
     /** No time between rentals at all; for tests of the bare boundaries. */
     public static final RentalRules NONE = new RentalRules(Duration.ZERO, Duration.ZERO, Duration.ZERO);
 
+    /** The same cleaning time for every type. */
+    public RentalRules(Duration cleaning, Duration lateReturn, Duration noShowAfter) {
+        this(cleaning, lateReturn, noShowAfter, Map.of());
+    }
+
     public RentalRules {
         Objects.requireNonNull(cleaning, "cleaning");
         Objects.requireNonNull(lateReturn, "lateReturn");
         Objects.requireNonNull(noShowAfter, "noShowAfter");
-        if (cleaning.isNegative() || lateReturn.isNegative() || noShowAfter.isNegative()) {
+        Objects.requireNonNull(cleaningByType, "cleaningByType");
+        if (cleaning.isNegative() || lateReturn.isNegative() || noShowAfter.isNegative()
+                || cleaningByType.values().stream().anyMatch(Duration::isNegative)) {
             throw new IllegalArgumentException("rental rule times must not be negative");
         }
+        cleaningByType = cleaningByType.isEmpty() ? Map.of() : Collections.unmodifiableMap(new EnumMap<>(cleaningByType));
+    }
+
+    /** The same rules, but this car type takes {@code time} to clean. */
+    public RentalRules withCleaning(CarType type, Duration time) {
+        var byType = new EnumMap<CarType, Duration>(CarType.class);
+        byType.putAll(cleaningByType);
+        byType.put(Objects.requireNonNull(type, "type"), Objects.requireNonNull(time, "time"));
+        return new RentalRules(cleaning, lateReturn, noShowAfter, byType);
+    }
+
+    /** How long a car of this type is cleaned after each return. */
+    public Duration cleaningFor(CarType type) {
+        return cleaningByType.getOrDefault(type, cleaning);
     }
 }
