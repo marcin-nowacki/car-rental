@@ -147,6 +147,21 @@ class RentalLifecycleTest {
         }
 
         @Test
+        void aReturnLaterThanTheMarginKeepsTheCarUntilItIsCleaned() {
+            var agency = agency(CarType.VAN, 1);
+            Reservation r = confirmed(agency.reserve(CarType.VAN, march(10, 9, 0), 1));   // due back 11th 09:00
+            clock.set(march(10, 9, 0));
+            agency.pickUp(r.id());
+            clock.set(march(11, 10, 30));
+            // Not back yet, 90 minutes late. The plan still says "free from 11:00" (09:00 + 1 h margin + 1 h
+            // cleaning): finding another car for a customer at 11:00 is the staff's job.
+            assertEquals(1, agency.available(CarType.VAN, march(11, 11, 0), 1));
+            agency.returnCar(r.id());   // back at 10:30: cleaned until 11:30
+            assertEquals(0, agency.available(CarType.VAN, march(11, 11, 0), 1));
+            assertEquals(1, agency.available(CarType.VAN, march(11, 11, 30), 1));
+        }
+
+        @Test
         void pickupBeforeTheStartIsRefused() {
             var agency = agency(CarType.VAN, 1);
             Reservation r = confirmed(agency.reserve(CarType.VAN, march(10, 9, 0), 1));
@@ -258,6 +273,29 @@ class RentalLifecycleTest {
         }
 
         @Test
+        void aCustomerCanStillCancelAfterTheStartWithinThePickupTime() {
+            var agency = agency(CarType.SUV, 1);
+            Reservation r = confirmed(agency.reserve(CarType.SUV, march(10, 9, 0), 1));
+            clock.set(march(10, 9, 30));   // after the start, before the 1 hour limit
+            assertTrue(agency.cancel(r.id()));
+            assertEquals(Status.CANCELLED, agency.find(r.id()).orElseThrow().status());
+            confirmed(agency.reserve(CarType.SUV, march(10, 9, 30), 1));   // the car is free again at once
+        }
+
+        @Test
+        void aCancelledReservationAllowsNoFurtherSteps() {
+            var agency = agency(CarType.SUV, 1);
+            Reservation r = confirmed(agency.reserve(CarType.SUV, march(10, 9, 0), 1));
+            assertTrue(agency.cancel(r.id()));
+            clock.set(march(10, 9, 0));
+            assertThrows(IllegalStateException.class, () -> agency.pickUp(r.id()));
+            assertThrows(IllegalStateException.class, () -> agency.returnCar(r.id()));
+            clock.set(march(10, 10, 0));
+            assertEquals(List.of(), agency.releaseNoShows());   // a cancelled one never becomes a no-show
+            assertEquals(Status.CANCELLED, agency.find(r.id()).orElseThrow().status());
+        }
+
+        @Test
         void cancellingAReturnedCarDoesNotCutTheCleaning() {
             var agency = agency(CarType.SUV, 1);
             Reservation r = confirmed(agency.reserve(CarType.SUV, march(10, 9, 0), 1));
@@ -298,7 +336,8 @@ class RentalLifecycleTest {
                         try {
                             agency.pickUp(r.id());
                             return true;
-                        } catch (NoSuchElementException gone) {   // cancel was first; anything else fails the test
+                        } catch (IllegalStateException cancelledFirst) {   // anything else fails the test
+                            assertTrue(cancelledFirst.getMessage().contains("CANCELLED"), cancelledFirst.getMessage());
                             return false;
                         }
                     });
@@ -307,7 +346,7 @@ class RentalLifecycleTest {
                     boolean p = pickedUp.get(5, TimeUnit.SECONDS);
                     assertTrue(c ^ p, "exactly one of cancel and pickup must win");
                     if (c) {
-                        assertTrue(agency.find(r.id()).isEmpty());
+                        assertEquals(Status.CANCELLED, agency.find(r.id()).orElseThrow().status());
                         assertEquals(1, agency.available(CarType.SUV, march(10, 9, 0), 1));
                     } else {
                         assertEquals(Status.PICKED_UP, agency.find(r.id()).orElseThrow().status());

@@ -32,7 +32,8 @@ time), not every minute.
 
 "Peak below the number of cars" is also enough: cars handed out at pickup can always be shared so that everyone
 gets one (for time intervals, the cars needed equal the most intervals that overlap at one moment).
-Test: `countingOverlapsIsNotEnoughThePeakCounts`.
+Tests: `countingOverlapsIsNotEnoughThePeakCounts`, and `agreesWithCountingMinuteByMinuteOnRandomData`, which
+compares the sweep with a slow, obviously correct count on 2,000 random cases.
 
 ### 2. No double booking when requests arrive together
 
@@ -70,7 +71,7 @@ stateDiagram-v2
     [*] --> RESERVED : reserve
     RESERVED --> PICKED_UP : pickUp (not before the start)
     RESERVED --> NO_SHOW : not picked up 1 h after the start
-    RESERVED --> [*] : cancel
+    RESERVED --> CANCELLED : cancel (before the pickup limit)
     PICKED_UP --> RETURNED : returnCar
 ```
 
@@ -80,19 +81,19 @@ How long a reservation keeps a car away from other customers (`Reservation.block
 |---|---|
 | RESERVED, PICKED_UP | agreed return + 1 h margin for lateness + 1 h cleaning |
 | RETURNED | real return + 1 h cleaning (an early return frees the car early; no lateness margin is needed, the car is here) |
-| NO_SHOW | not at all: the car goes back to the pool |
+| NO_SHOW, CANCELLED | not at all: the car goes back to the pool (the reservation stays on record) |
 
 Rules between the steps:
 
 - **Cancel** works only while the reservation waits for pickup (RESERVED) and its pickup time has not passed.
-  A picked-up car must come back, a returned car is still cleaned, a no-show stays on record. A failed cancel
-  changes nothing.
+  A picked-up car must come back, a returned car is still cleaned, a no-show stays a no-show. A cancelled
+  reservation is kept as CANCELLED, not deleted, so the history stays complete. A failed cancel changes nothing.
 - **Pickup** works from the start until 1 hour after it (the no-show limit), and never at or after the agreed
   end. `pickUp` checks this itself, so it does not depend on the scheduler having run. A late attempt is refused
   without changing anything; `releaseNoShows()` marks the no-show.
 
-**Request timing.** For pickup and cancellation, the agency records the request time before waiting for the
-pool lock. That timestamp determines whether the request met the deadline. The pool checks the current
+**Request timing.** For booking, pickup and cancellation, the agency records the request time before waiting
+for the pool lock. That timestamp determines whether the request met the deadline. The pool checks the current
 reservation state under the lock, so a cancellation or no-show already recorded still takes effect.
 
 The three times are `RentalRules` (assumption: **1 hour each**) and can be set per office. Cleaning can also
@@ -154,7 +155,7 @@ classDiagram
   takes "now" from the clock, and passes the rest to the `CarPool` of that type.
 - A `CarPool` owns everything about one car type: the number of cars, the reservations, the
   lock and the count. Its data is private, so nothing can read or change it without the lock.
-- `Reservation` is immutable. A step (pickup, return, no-show) creates a new one, and only the allowed steps
+- `Reservation` is immutable. A step (pickup, return, no-show, cancel) creates a new one, and only the allowed steps
   exist: returning a car that was never picked up throws.
 
 ### Smaller decisions
@@ -164,7 +165,8 @@ classDiagram
   permitted outcome without a default branch. Wrong input (0 days, null) or a wrong
   step (pickup twice) throws, because that is a bug in the caller.
 - No-shows are released by `releaseNoShows()`, meant to run every few minutes from a scheduler. Until it runs,
-  such a car stays blocked a little longer: the safe side.
+  such a car stays blocked a little longer: the safe side. If the scheduler stopped, these cars would stay
+  blocked for good, so in production it needs monitoring (time of the last run).
 
 ## What I deliberately did not build
 
@@ -201,7 +203,7 @@ so its cost grows with history, not with the number of cars. For a larger worklo
 
 1. **Measure first:** response times, the number of reservations scanned per request and time spent waiting
    for each pool lock.
-2. **If historical scans dominated:** move finished reservations (returned and cleaned, no-shows, past) out of
+2. **If historical scans dominated:** move finished reservations (returned and cleaned, no-shows, cancelled, past) out of
    the pool into an archive, so a check only scans current and future bookings.
 3. **At a real scale:** reservations in a database with an index on the blocked period, so the database returns
    only the bookings that overlap the requested window. No hand-written interval tree.

@@ -72,17 +72,16 @@ public final class RentalAgency {
     }
 
     /**
-     * Cancels a reservation that waits for pickup, so its car is free again for that period. False when there is
-     * no such reservation, or it is already picked up, returned or a no-show (also one past its pickup deadline
-     * that the scheduler has not marked yet); then nothing changes.
+     * Cancels a reservation that waits for pickup, so its car is free again for that period. The reservation stays
+     * on record as CANCELLED. False when there is no such reservation, or it is already cancelled, picked up,
+     * returned or a no-show (also one past its pickup deadline that the scheduler has not marked yet); then
+     * nothing changes. A retry after a timeout also gets false; the caller can check {@link #find} (a real
+     * system would use an idempotency key, see README).
      */
     public boolean cancel(UUID id) {
         CarType type = typeOf.get(id);
-        if (type == null || !pools.get(type).cancel(id, clock.instant())) {   // the pool decides under its lock, so of a cancel
-            return false;                                    // and a pickup at the same time only one wins
-        }
-        typeOf.remove(id, type);
-        return true;
+        // the pool decides under its lock, so of a cancel and a pickup at the same time only one wins
+        return type != null && pools.get(type).cancel(id, clock.instant());
     }
 
     public Optional<Reservation> find(UUID id) {
@@ -94,7 +93,7 @@ public final class RentalAgency {
      * How many cars of {@code type} are free for the whole of this rental (0 when none), counted from the
      * reservations stored right now. It does not check whether the start is in the past, and it does not promise
      * that a later {@link #reserve} succeeds: someone else may book in between. Not a history report either: it
-     * shows the current state (cancelled reservations are removed, no-shows hold no car).
+     * shows the current state (cancelled reservations and no-shows hold no car).
      *
      * @throws IllegalArgumentException for the same invalid input as {@link #reserve}
      */

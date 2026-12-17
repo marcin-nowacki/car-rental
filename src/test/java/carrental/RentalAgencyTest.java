@@ -17,6 +17,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -205,7 +206,7 @@ class RentalAgencyTest {
             rejected(agency.reserve(CarType.SEDAN, march(10, 9), 2), Reason.NO_CAR_AVAILABLE);
             assertTrue(agency.cancel(r.id()));
             assertFalse(agency.cancel(r.id()));   // only once
-            assertTrue(agency.find(r.id()).isEmpty());
+            assertEquals(Reservation.Status.CANCELLED, agency.find(r.id()).orElseThrow().status());   // kept on record
             confirmed(agency.reserve(CarType.SEDAN, march(10, 9), 2));
         }
     }
@@ -310,6 +311,33 @@ class RentalAgencyTest {
         void touchingEndsDoNotAddUp() {
             var list = List.of(van(1, 3), van(3, 5), van(5, 7));
             assertEquals(1, CarPool.peakTaken(list, new RentalPeriod(at(1), at(7))));
+        }
+
+        @Test
+        void agreesWithCountingMinuteByMinuteOnRandomData() {
+            // A slow but obviously right answer: count the periods at every minute of the window, take the
+            // highest. On whole minutes, with half-open periods, checking each minute is enough.
+            var random = new Random(42);   // fixed seed: the same data every run
+            for (int round = 0; round < 2_000; round++) {
+                List<RentalPeriod> taken = new ArrayList<>();
+                for (int i = random.nextInt(8); i > 0; i--) {
+                    int from = random.nextInt(100);
+                    taken.add(minutes(from, from + 1 + random.nextInt(40)));
+                }
+                int from = random.nextInt(100);
+                int to = from + 1 + random.nextInt(40);
+                int slow = 0;
+                for (int t = from; t < to; t++) {
+                    int at = t;
+                    slow = Math.max(slow, (int) taken.stream()
+                            .filter(p -> p.overlaps(minutes(at, at + 1))).count());
+                }
+                assertEquals(slow, CarPool.peakTaken(taken, minutes(from, to)), "round " + round);
+            }
+        }
+
+        private static RentalPeriod minutes(int from, int to) {
+            return new RentalPeriod(Instant.ofEpochSecond(from * 60L), Instant.ofEpochSecond(to * 60L));
         }
 
         @Test

@@ -27,7 +27,7 @@ import java.util.concurrent.locks.ReentrantLock;
  *
  * <h2>How long a reservation takes a car</h2>
  * For the time {@link Reservation#blocks} says: until the agreed end + late margin + cleaning, or, once the car
- * is back, until the real return + cleaning; a no-show takes nothing.
+ * is back, until the real return + cleaning; a no-show or a cancelled reservation takes nothing.
  *
  * <h2>Two customers at the same time</h2>
  * "Is a car free?" and "write the reservation" must be one step, or two requests for the last car could both
@@ -71,8 +71,8 @@ final class CarPool {
     /**
      * Cancels a reservation that is still waiting for pickup. False when there is no such reservation, or when it
      * can no longer be cancelled: a car that was picked up must come back, a returned car is still cleaned, and a
-     * no-show stays on record, also before the scheduler has marked it (past the pickup deadline). A failed cancel
-     * changes nothing.
+     * no-show stays a no-show, also before the scheduler has marked it (past the pickup deadline). A cancelled
+     * reservation stays on record as CANCELLED and takes no car. A failed cancel changes nothing.
      */
     boolean cancel(UUID id, Instant now) {
         lock.lock();
@@ -81,7 +81,7 @@ final class CarPool {
             if (r == null || r.status() != Status.RESERVED || !now.isBefore(r.pickupDeadline(rules))) {
                 return false;
             }
-            reservations.remove(id);
+            store(r.cancelled());
             return true;
         } finally {
             lock.unlock();
@@ -161,7 +161,7 @@ final class CarPool {
 
     // ------------------------------------------------------------------ the count (caller holds the lock)
 
-    /** The time every reservation keeps a car away (no-shows keep none). */
+    /** The time every reservation keeps a car away (no-shows and cancelled ones keep none). */
     private List<RentalPeriod> everythingTaken() {
         List<RentalPeriod> all = new ArrayList<>();
         for (Reservation r : reservations.values()) {
@@ -187,9 +187,10 @@ final class CarPool {
      * The highest number of cars taken at the same moment within {@code window}.
      *
      * <p>Only the moments when a car is taken or comes free change the number, so only those are looked at
-     * (sweep line): each period that overlaps the window gives +1 where it starts (or where the window starts,
-     * if earlier) and -1 where it ends. Walking these events in time order with a running total gives the number
-     * taken after each change; the largest total is the answer. At the same moment a car coming free (-1) counts
+     * (sweep line): each period that overlaps the window gives +1 where it starts and -1 where it ends. Walking
+     * these events in time order with a running total gives the number taken after each change; the largest total
+     * is the answer. A period may start before the window: that is fine, because every period kept here still
+     * runs at the window's start, so before it the total only goes up and never passes its value at the start. At the same moment a car coming free (-1) counts
      * before one being taken (+1), so a car free at 12:00 can leave at 12:00. O(n log n) for n periods.
      */
     static int peakTaken(List<RentalPeriod> taken, RentalPeriod window) {
@@ -198,7 +199,7 @@ final class CarPool {
         List<Event> events = new ArrayList<>();
         for (RentalPeriod t : taken) {
             if (t.overlaps(window)) {
-                events.add(new Event(t.start().isAfter(window.start()) ? t.start() : window.start(), +1));
+                events.add(new Event(t.start(), +1));
                 events.add(new Event(t.end(), -1));
             }
         }

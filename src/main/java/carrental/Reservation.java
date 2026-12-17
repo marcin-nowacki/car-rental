@@ -8,9 +8,9 @@ import java.util.UUID;
 /**
  * A reservation of one car of a type for a period, and how far it has got.
  *
- * <p>Immutable: a step (pickup, return, no-show) gives a new {@code Reservation}, and only the allowed steps
- * exist: RESERVED -> PICKED_UP -> RETURNED, or RESERVED -> NO_SHOW. A wrong step (returning a car that was
- * never picked up) is a bug in the caller and throws.
+ * <p>Immutable: a step (pickup, return, no-show, cancel) gives a new {@code Reservation}, and only the allowed
+ * steps exist: RESERVED -> PICKED_UP -> RETURNED, or RESERVED -> NO_SHOW, or RESERVED -> CANCELLED. A wrong
+ * step (returning a car that was never picked up) is a bug in the caller and throws.
  */
 public record Reservation(UUID id, CarType type, RentalPeriod period, Status status, Instant returnedAt) {
 
@@ -22,7 +22,9 @@ public record Reservation(UUID id, CarType type, RentalPeriod period, Status sta
         /** The car is back; {@link #returnedAt()} says when. */
         RETURNED,
         /** Not picked up in time; the car went back to the pool. */
-        NO_SHOW
+        NO_SHOW,
+        /** Cancelled before pickup; kept on record, the car went back to the pool. */
+        CANCELLED
     }
 
     public Reservation {
@@ -49,6 +51,11 @@ public record Reservation(UUID id, CarType type, RentalPeriod period, Status sta
         return new Reservation(id, type, period, Status.RETURNED, at);
     }
 
+    Reservation cancelled() {
+        require(Status.RESERVED, "cancel");
+        return new Reservation(id, type, period, Status.CANCELLED, null);
+    }
+
     Reservation noShow() {
         require(Status.RESERVED, "mark as no-show");
         return new Reservation(id, type, period, Status.NO_SHOW, null);
@@ -64,7 +71,8 @@ public record Reservation(UUID id, CarType type, RentalPeriod period, Status sta
     }
 
     /**
-     * The time this reservation keeps a car away from other customers, or empty when it keeps none (no-show).
+     * The time this reservation keeps a car away from other customers, or empty when it keeps none (no-show,
+     * cancelled).
      *
      * <ul>
      *   <li>Not back yet: from the start until the agreed end + late margin + cleaning.</li>
@@ -80,7 +88,7 @@ public record Reservation(UUID id, CarType type, RentalPeriod period, Status sta
                 Instant free = returnedAt.plus(rules.cleaningFor(type));
                 yield free.isAfter(period.start()) ? Optional.of(new RentalPeriod(period.start(), free)) : Optional.empty();
             }
-            case NO_SHOW -> Optional.empty();
+            case NO_SHOW, CANCELLED -> Optional.empty();
         };
     }
 
