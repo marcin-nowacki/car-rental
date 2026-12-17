@@ -18,7 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * One rental office: takes reservations, hands cars out and takes them back, and reacts to cars that break.
+ * One rental office: takes reservations, hands cars out and takes them back.
  *
  * <p>The office only directs each request: it turns "date, time and days" into a {@link RentalPeriod} in its
  * own time zone, takes "now" from its clock, and hands the rest to the {@link CarPool} of the type, which owns
@@ -70,10 +70,18 @@ public final class RentalAgency {
         return made.<ReservationResult>map(Confirmed::new).orElseGet(() -> new Rejected(Reason.NO_CAR_AVAILABLE));
     }
 
-    /** Cancels a reservation, so its car is free again for that period. False when there is no such reservation. */
+    /**
+     * Cancels a reservation that waits for pickup, so its car is free again for that period. False when there is
+     * no such reservation, or it is already picked up, returned or a no-show (also one past its pickup deadline
+     * that the scheduler has not marked yet); then nothing changes.
+     */
     public boolean cancel(UUID id) {
-        CarType type = typeOf.remove(id);   // atomic: of two parallel cancels only one gets it
-        return type != null && pools.get(type).release(id);
+        CarType type = typeOf.get(id);
+        if (type == null || !pools.get(type).cancel(id, clock.instant())) {   // the pool decides under its lock, so of a cancel
+            return false;                                    // and a pickup at the same time only one wins
+        }
+        typeOf.remove(id, type);
+        return true;
     }
 
     public Optional<Reservation> find(UUID id) {
@@ -92,7 +100,8 @@ public final class RentalAgency {
      * The customer takes the car now.
      *
      * @throws NoSuchElementException when there is no such reservation
-     * @throws IllegalStateException  before the start, or when the reservation is not waiting for pickup
+     * @throws IllegalStateException  before the start, after the pickup deadline, or when the reservation is not
+     *                                waiting for pickup
      */
     public Reservation pickUp(UUID id) {
         return pool(id).pickUp(id, clock.instant());
@@ -117,21 +126,6 @@ public final class RentalAgency {
         List<Reservation> gone = new ArrayList<>();
         pools.values().forEach(p -> gone.addAll(p.releaseNoShows(clock.instant())));
         return gone;
-    }
-
-    // ------------------------------------------------------------------ cars that break
-
-    /**
-     * One car of {@code type} is out of service from now until {@link #carRepaired}. The answer lists the
-     * reservations that no longer fit, so the staff can call those customers.
-     */
-    public Breakdown carOutOfService(CarType type) {
-        return pools.get(Objects.requireNonNull(type, "type")).outOfService(clock.instant());
-    }
-
-    /** The car of this breakdown is back in service from now. False when there is no such open breakdown. */
-    public boolean carRepaired(Breakdown breakdown) {
-        return pools.get(breakdown.type()).repaired(breakdown.id(), clock.instant());
     }
 
     private CarPool pool(UUID id) {

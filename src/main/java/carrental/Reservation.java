@@ -55,6 +55,15 @@ public record Reservation(UUID id, CarType type, RentalPeriod period, Status sta
     }
 
     /**
+     * Until when (exclusive) the car can be picked up: {@code noShowAfter} after the start, but never at or after
+     * the agreed end. The same moment makes a waiting reservation a no-show.
+     */
+    Instant pickupDeadline(RentalRules rules) {
+        Instant limit = period.start().plus(rules.noShowAfter());
+        return limit.isBefore(period.end()) ? limit : period.end();
+    }
+
+    /**
      * The time this reservation keeps a car away from other customers, or empty when it keeps none (no-show).
      *
      * <ul>

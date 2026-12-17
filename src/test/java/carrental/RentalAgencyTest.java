@@ -21,6 +21,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -94,6 +95,14 @@ class RentalAgencyTest {
             Reservation r = confirmed(agency(1, 1, 1).reserve(CarType.VAN, march(27, 10), 2));
             assertEquals(march(29, 10).atZone(BERLIN).toInstant(), r.period().end());
             assertEquals(Duration.ofHours(47), Duration.between(r.period().start(), r.period().end()));
+        }
+
+        @Test
+        void oneDayAcrossTheAutumnClockChangeLasts25Hours() {
+            // In Berlin, 31 October 2027 is 25 hours long (summer time ends). One rental day still ends at 10:00.
+            RentalPeriod p = RentalPeriod.of(LocalDateTime.of(2027, 10, 30, 10, 0), 1, BERLIN);
+            assertEquals(LocalDateTime.of(2027, 10, 31, 10, 0).atZone(BERLIN).toInstant(), p.end());
+            assertEquals(Duration.ofHours(25), Duration.between(p.start(), p.end()));
         }
     }
 
@@ -223,20 +232,30 @@ class RentalAgencyTest {
             int cars = 3;
             int customers = 64;
             var agency = agency(0, cars, 0);
+            var ready = new CountDownLatch(customers);
             var go = new CountDownLatch(1);
             List<Future<ReservationResult>> results = new ArrayList<>();
-            try (ExecutorService pool = Executors.newFixedThreadPool(16)) {
-                for (int i = 0; i < customers; i++) {
-                    results.add(pool.submit(() -> {
-                        go.await();   // all start together, to make a race as likely as possible
-                        return agency.reserve(CarType.SUV, march(10, 9), 2);
-                    }));
+            // one virtual thread per customer, so all 64 really wait at the start line together
+            try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                try {
+                    for (int i = 0; i < customers; i++) {
+                        results.add(pool.submit(() -> {
+                            ready.countDown();
+                            go.await();   // all start together, to make a race as likely as possible
+                            return agency.reserve(CarType.SUV, march(10, 9), 2);
+                        }));
+                    }
+                    assertTrue(ready.await(5, TimeUnit.SECONDS));
+                } finally {
+                    go.countDown();
                 }
-                go.countDown();
                 long ok = 0;
                 for (var f : results) {
-                    if (f.get() instanceof Confirmed) {
+                    ReservationResult result = f.get(5, TimeUnit.SECONDS);
+                    if (result instanceof Confirmed) {
                         ok++;
+                    } else {
+                        rejected(result, Reason.NO_CAR_AVAILABLE);
                     }
                 }
                 assertEquals(cars, ok);
@@ -248,8 +267,8 @@ class RentalAgencyTest {
     @DisplayName("The peak calculation on its own")
     class Peak {
 
-        private static Reservation van(int fromDay, int toDay) {
-            return Reservation.newReservation(CarType.VAN, new RentalPeriod(at(fromDay), at(toDay)));
+        private static RentalPeriod van(int fromDay, int toDay) {
+            return new RentalPeriod(at(fromDay), at(toDay));
         }
 
         private static Instant at(int day) {
@@ -260,19 +279,19 @@ class RentalAgencyTest {
         void onlyTheAskedPeriodCounts() {
             // three vans out on the 1st-3rd, but we ask about the 5th-7th: nothing in use there
             var list = List.of(van(1, 3), van(1, 3), van(1, 3), van(6, 8));
-            assertEquals(1, CarPool.peakInUse(list, new RentalPeriod(at(5), at(7))));
+            assertEquals(1, CarPool.peakTaken(list, new RentalPeriod(at(5), at(7))));
         }
 
         @Test
         void touchingEndsDoNotAddUp() {
             var list = List.of(van(1, 3), van(3, 5), van(5, 7));
-            assertEquals(1, CarPool.peakInUse(list, new RentalPeriod(at(1), at(7))));
+            assertEquals(1, CarPool.peakTaken(list, new RentalPeriod(at(1), at(7))));
         }
 
         @Test
         void nestedPeriodsAddUp() {
             var list = List.of(van(1, 10), van(2, 9), van(3, 4), van(5, 6));
-            assertEquals(3, CarPool.peakInUse(list, new RentalPeriod(at(1), at(10))));
+            assertEquals(3, CarPool.peakTaken(list, new RentalPeriod(at(1), at(10))));
         }
     }
 }

@@ -9,12 +9,18 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -22,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** What happens after booking: pickup, return, a customer who does not come, a car that breaks. */
+/** What happens after booking: pickup, return, cancelling, a customer who does not come. */
 class RentalLifecycleTest {
 
     private static final ZoneId BERLIN = ZoneId.of("Europe/Berlin");
@@ -149,6 +155,40 @@ class RentalLifecycleTest {
         }
 
         @Test
+        void pickupIsAllowedUntilTheNoShowLimitEvenWithoutTheScheduler() {
+            var agency = agency(CarType.VAN, 2);   // two vans: a car is here, only the time decides
+            Reservation inTime = confirmed(agency.reserve(CarType.VAN, march(10, 9, 0), 1));
+            Reservation late = confirmed(agency.reserve(CarType.VAN, march(12, 9, 0), 1));
+            clock.set(march(10, 9, 59));
+            agency.pickUp(inTime.id());   // 59 minutes after the start: still fine
+            clock.set(march(12, 10, 0));  // 1 hour after the start, releaseNoShows() has not run
+            var refused = assertThrows(IllegalStateException.class, () -> agency.pickUp(late.id()));
+            assertTrue(refused.getMessage().contains("only until"), refused.getMessage());
+            assertFalse(agency.cancel(late.id()));   // too late to cancel too: it is a no-show
+            assertEquals(Status.RESERVED, agency.find(late.id()).orElseThrow().status());   // the scheduler marks it
+            assertEquals(List.of(late.id()), agency.releaseNoShows().stream().map(Reservation::id).toList());
+        }
+
+        @Test
+        void noPickupOnceTheRentalHasEndedEvenWithALongNoShowLimit() {
+            var rules = new RentalRules(Duration.ofHours(1), Duration.ofHours(1), Duration.ofDays(3));
+            var agency = new RentalAgency(new Fleet(Map.of(CarType.VAN, 2)), clock, rules);
+            Reservation a = confirmed(agency.reserve(CarType.VAN, march(10, 9, 0), 1));
+            Reservation b = confirmed(agency.reserve(CarType.VAN, march(10, 9, 0), 1));
+            clock.set(march(11, 8, 59));
+            agency.pickUp(a.id());
+            clock.set(march(11, 9, 0));   // the agreed end: too late, whatever the no-show limit
+            var refused = assertThrows(IllegalStateException.class, () -> agency.pickUp(b.id()));
+            assertTrue(refused.getMessage().contains("only until"), refused.getMessage());
+        }
+
+        @Test
+        void aReservationNeedsSomeTimeToBePickedUp() {
+            assertThrows(IllegalArgumentException.class,
+                    () -> new RentalRules(Duration.ZERO, Duration.ZERO, Duration.ZERO));
+        }
+
+        @Test
         void onlyTheAllowedStepsExist() {
             var agency = agency(CarType.VAN, 1);
             Reservation r = confirmed(agency.reserve(CarType.VAN, march(10, 9, 0), 1));
@@ -168,7 +208,7 @@ class RentalLifecycleTest {
 
         @Test
         void aVanCanTakeLongerToCleanThanTheOthers() {
-            var rules = RentalRules.STANDARD.withCleaning(CarType.VAN, java.time.Duration.ofHours(3));
+            var rules = RentalRules.STANDARD.withCleaning(CarType.VAN, Duration.ofHours(3));
             var agency = new RentalAgency(new Fleet(Map.of(CarType.VAN, 1, CarType.SEDAN, 1)), clock, rules);
             confirmed(agency.reserve(CarType.VAN, march(10, 10, 0), 1));     // van back 11th 10:00, +1 h margin +3 h cleaning
             confirmed(agency.reserve(CarType.SEDAN, march(10, 10, 0), 1));   // sedan: +1 h margin +1 h cleaning (default)
@@ -179,7 +219,7 @@ class RentalLifecycleTest {
 
         @Test
         void anEarlyReturnUsesTheTypesOwnCleaningTime() {
-            var rules = RentalRules.STANDARD.withCleaning(CarType.VAN, java.time.Duration.ofHours(3));
+            var rules = RentalRules.STANDARD.withCleaning(CarType.VAN, Duration.ofHours(3));
             var agency = new RentalAgency(new Fleet(Map.of(CarType.VAN, 1)), clock, rules);
             Reservation r = confirmed(agency.reserve(CarType.VAN, march(10, 9, 0), 5));
             clock.set(march(10, 9, 0));
@@ -192,66 +232,89 @@ class RentalLifecycleTest {
 
         @Test
         void typesWithoutTheirOwnTimeUseTheDefault() {
-            var rules = RentalRules.STANDARD.withCleaning(CarType.VAN, java.time.Duration.ofHours(3));
-            assertEquals(java.time.Duration.ofHours(3), rules.cleaningFor(CarType.VAN));
-            assertEquals(java.time.Duration.ofHours(1), rules.cleaningFor(CarType.SUV));
-            assertEquals(java.time.Duration.ofHours(1), RentalRules.STANDARD.cleaningFor(CarType.VAN));   // the original is unchanged
-            assertThrows(IllegalArgumentException.class, () -> rules.withCleaning(CarType.SUV, java.time.Duration.ofHours(-1)));
+            var rules = RentalRules.STANDARD.withCleaning(CarType.VAN, Duration.ofHours(3));
+            assertEquals(Duration.ofHours(3), rules.cleaningFor(CarType.VAN));
+            assertEquals(Duration.ofHours(1), rules.cleaningFor(CarType.SUV));
+            assertEquals(Duration.ofHours(1), RentalRules.STANDARD.cleaningFor(CarType.VAN));   // the original is unchanged
+            assertThrows(IllegalArgumentException.class, () -> rules.withCleaning(CarType.SUV, Duration.ofHours(-1)));
         }
     }
 
     @Nested
-    @DisplayName("A car that breaks")
-    class OutOfService {
+    @DisplayName("Cancelling")
+    class Cancelling {
 
         @Test
-        void aBrokenCarCannotBeBookedUntilRepaired() {
-            var agency = agency(CarType.SEDAN, 1);
-            Breakdown b = agency.carOutOfService(CarType.SEDAN);
-            assertEquals(List.of(), b.affected());
-            assertInstanceOf(Rejected.class, agency.reserve(CarType.SEDAN, march(20, 9, 0), 1));   // end unknown: no date is safe
-            clock.set(march(5, 12, 0));
-            assertTrue(agency.carRepaired(b));
-            assertFalse(agency.carRepaired(b));   // only once
-            confirmed(agency.reserve(CarType.SEDAN, march(5, 12, 0), 1));
+        void aPickedUpCarCannotBeCancelled() {
+            var agency = agency(CarType.SUV, 1);
+            Reservation r = confirmed(agency.reserve(CarType.SUV, march(10, 9, 0), 3));
+            clock.set(march(10, 9, 0));
+            agency.pickUp(r.id());
+            assertFalse(agency.cancel(r.id()));
+            assertEquals(Status.PICKED_UP, agency.find(r.id()).orElseThrow().status());
+            assertInstanceOf(Rejected.class, agency.reserve(CarType.SUV, march(10, 9, 0), 1));   // the car is still out
+            clock.set(march(13, 9, 0));
+            assertEquals(Status.RETURNED, agency.returnCar(r.id()).status());   // the return can still be recorded
         }
 
         @Test
-        void itListsTheReservationsThatNoLongerFitInPickupOrder() {
-            var agency = agency(CarType.SEDAN, 2);
-            Reservation early = confirmed(agency.reserve(CarType.SEDAN, march(10, 9, 0), 2));
-            Reservation late = confirmed(agency.reserve(CarType.SEDAN, march(11, 9, 0), 2));
-            Reservation other = confirmed(agency.reserve(CarType.SEDAN, march(20, 9, 0), 1));   // alone: still fits
-            Breakdown b = agency.carOutOfService(CarType.SEDAN);
-            assertEquals(List.of(late.id()), b.affected().stream().map(Reservation::id).toList());
-            assertTrue(agency.find(early.id()).isPresent());   // nothing is cancelled: the staff decides
-            assertTrue(agency.find(other.id()).isPresent());
+        void cancellingAReturnedCarDoesNotCutTheCleaning() {
+            var agency = agency(CarType.SUV, 1);
+            Reservation r = confirmed(agency.reserve(CarType.SUV, march(10, 9, 0), 1));
+            clock.set(march(10, 9, 0));
+            agency.pickUp(r.id());
+            clock.set(march(11, 9, 0));
+            agency.returnCar(r.id());   // cleaning until 10:00
+            assertFalse(agency.cancel(r.id()));
+            assertInstanceOf(Rejected.class, agency.reserve(CarType.SUV, march(11, 9, 30), 1));
+            confirmed(agency.reserve(CarType.SUV, march(11, 10, 0), 1));
         }
 
         @Test
-        void aCustomerWhoHasACarIsNeverAffected() {
-            var agency = agency(CarType.SEDAN, 2);
-            Reservation driving = confirmed(agency.reserve(CarType.SEDAN, march(1, 8, 0), 5));
-            Reservation waiting = confirmed(agency.reserve(CarType.SEDAN, march(2, 9, 0), 1));
-            agency.pickUp(driving.id());
-            Breakdown b = agency.carOutOfService(CarType.SEDAN);
-            assertEquals(List.of(waiting.id()), b.affected().stream().map(Reservation::id).toList());
+        void aNoShowStaysANoShow() {
+            var agency = agency(CarType.SUV, 1);
+            Reservation r = confirmed(agency.reserve(CarType.SUV, march(10, 9, 0), 1));
+            clock.set(march(10, 10, 0));
+            agency.releaseNoShows();
+            assertFalse(agency.cancel(r.id()));
+            assertEquals(Status.NO_SHOW, agency.find(r.id()).orElseThrow().status());
         }
 
         @Test
-        void otherTypesAreNotTouched() {
-            var agency = new RentalAgency(new Fleet(Map.of(CarType.SEDAN, 1, CarType.VAN, 1)), clock);
-            agency.carOutOfService(CarType.SEDAN);
-            confirmed(agency.reserve(CarType.VAN, march(10, 9, 0), 1));
-        }
-
-        @Test
-        void aRepairedCarCountsAgainFromTheRepairOn() {
-            var agency = agency(CarType.SEDAN, 1);
-            Breakdown b = agency.carOutOfService(CarType.SEDAN);
-            clock.set(march(3, 8, 0));
-            agency.carRepaired(b);
-            assertEquals(1, agency.available(CarType.SEDAN, march(3, 8, 0), 1));
+        void cancelAndPickupAtTheSameTimeHaveExactlyOneWinner() throws Exception {
+            for (int round = 0; round < 200; round++) {
+                clock.set(march(1, 8, 0));
+                var agency = agency(CarType.SUV, 1);
+                Reservation r = confirmed(agency.reserve(CarType.SUV, march(10, 9, 0), 1));
+                clock.set(march(10, 9, 0));   // set before the threads start
+                var go = new CountDownLatch(1);
+                try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                    Future<Boolean> cancelled = pool.submit(() -> {
+                        go.await();
+                        return agency.cancel(r.id());
+                    });
+                    Future<Boolean> pickedUp = pool.submit(() -> {
+                        go.await();
+                        try {
+                            agency.pickUp(r.id());
+                            return true;
+                        } catch (NoSuchElementException gone) {   // cancel was first; anything else fails the test
+                            return false;
+                        }
+                    });
+                    go.countDown();
+                    boolean c = cancelled.get(5, TimeUnit.SECONDS);
+                    boolean p = pickedUp.get(5, TimeUnit.SECONDS);
+                    assertTrue(c ^ p, "exactly one of cancel and pickup must win");
+                    if (c) {
+                        assertTrue(agency.find(r.id()).isEmpty());
+                        assertEquals(1, agency.available(CarType.SUV, march(10, 9, 0), 1));
+                    } else {
+                        assertEquals(Status.PICKED_UP, agency.find(r.id()).orElseThrow().status());
+                        assertEquals(0, agency.available(CarType.SUV, march(10, 9, 0), 1));
+                    }
+                }
+            }
         }
     }
 }

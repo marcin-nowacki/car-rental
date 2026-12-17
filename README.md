@@ -15,7 +15,7 @@ quietly go wrong:
 1. counting free cars correctly,
 2. two customers booking the last car at the same moment,
 3. time zones and clock changes,
-4. the time a car really is away: cleaning, late and early returns, customers who do not come, cars that break.
+4. the time a car really is away: cleaning, late and early returns, customers who do not come.
 
 ### 1. Free cars: count the peak, not the overlaps
 
@@ -39,9 +39,14 @@ Test: `countingOverlapsIsNotEnoughThePeakCounts`.
 "Is a car free?" and "write the reservation" happen as one step under a lock **per car type**. Requests for
 the same type wait for each other; requests for different types run in parallel.
 
-The test `neverMoreConfirmedThanCarsUnderParallelRequests` sends 64 requests at once for 3 SUVs and expects
-exactly 3 confirmations. I checked that this test really catches the problem: with the lock removed (and a
-`Thread.yield()` between check and write to make the race likely) it confirmed 16 instead of 3.
+The test `neverMoreConfirmedThanCarsUnderParallelRequests` starts 64 customers for 3 SUVs, one virtual thread
+each, all waiting at the same start signal, and expects exactly 3 confirmations. I checked that this test
+really catches the problem: with the lock removed (and a `Thread.yield()` between check and write to make the
+race likely) it confirmed 5 or 6 instead of 3. A test can only make a race likely, not prove there is none; the
+real argument is that the check and the write sit under the same lock.
+
+The same lock decides when a cancel and a pickup of one reservation arrive together: exactly one of them wins
+(`cancelAndPickupAtTheSameTimeHaveExactlyOneWinner`).
 
 ### 3. Time
 
@@ -72,21 +77,21 @@ How long a reservation keeps a car away from other customers (`Reservation.block
 | RETURNED | real return + 1 h cleaning (an early return frees the car early; no lateness margin is needed, the car is here) |
 | NO_SHOW | not at all: the car goes back to the pool |
 
+Rules between the steps:
+
+- **Cancel** works only while the reservation waits for pickup (RESERVED) and its pickup time has not passed.
+  A picked-up car must come back, a returned car is still cleaned, a no-show stays on record. A failed cancel
+  changes nothing.
+- **Pickup** works from the start until 1 hour after it (the no-show limit), and never at or after the agreed
+  end. `pickUp` checks this itself, so it does not depend on the scheduler having run. A late attempt is refused
+  without changing anything; `releaseNoShows()` marks the no-show.
+
 The three times are `RentalRules` (assumption: **1 hour each**) and can be set per office. Cleaning can also
 differ per car type, for example a van that takes longer:
 `RentalRules.STANDARD.withCleaning(CarType.VAN, Duration.ofHours(2))`. Types without their own value use the
 default.
 A customer more than 1 hour late means the next customer needs another car. That is a job for the staff
 (another car, an upgrade, a phone call), not something this system can prevent.
-
-**A car that breaks.** `carOutOfService(type)` takes one car out from now until `carRepaired`, with no end
-date while nobody knows it. For the count this is the same kind of thing as a rental: "one car not available
-from X to Y". The answer lists the reservations that no longer fit, so the staff can call those customers.
-Nothing is cancelled automatically; people decide.
-
-Who keeps a car after a breakdown: a customer who already drives a car is never touched. The others keep
-their car in pickup order (first come, first served). Trade-off: this keeps the earliest pickups, not the most
-customers. Keeping the most customers would hand out cars in order of return time instead.
 
 Tests: `RentalLifecycleTest`.
 
@@ -101,15 +106,12 @@ classDiagram
         +pickUp(id) Reservation
         +returnCar(id) Reservation
         +releaseNoShows() List~Reservation~
-        +carOutOfService(type) Breakdown
-        +carRepaired(breakdown) boolean
         +available(type, start, days) int
     }
     class CarPool {
         -int cars
         -lock
         -reservations
-        -outages
         ~tryReserve(period)
         ~peakTaken(taken, window)$ int
     }
@@ -132,16 +134,11 @@ classDiagram
         <<sealed>>
         Confirmed or Rejected
     }
-    class Breakdown {
-        <<record>>
-        id, type, affected
-    }
     RentalAgency "1" *-- "3" CarPool : one per CarType
     CarPool "1" o-- "*" Reservation
     CarPool --> RentalRules
     Reservation --> RentalPeriod
     RentalAgency ..> ReservationResult
-    RentalAgency ..> Breakdown
 ```
 
 - `RentalAgency` only directs requests: it turns "date, time, days" into a period in the office's time zone,
@@ -164,7 +161,12 @@ classDiagram
 Each of these is real, but would add breadth rather than depth. How I would do them:
 
 - **Extending a rental while driving:** check only the extra days, without counting the customer's own reservation.
-- **Late more than the margin:** list the next reservations at risk, like after a breakdown.
+- **Late more than the margin:** list the next reservations at risk, so the staff can find another car.
+- **A car that breaks:** take one car out of the count from now until it is repaired (with no end while
+  nobody knows it). For the count this is the same as a rental: "one car not available from X to Y". The
+  answer would list the reservations that no longer fit, so the staff can call those customers; customers
+  who already drive a car are never touched. Pickup would then also have to check that a working car is
+  really there.
 - **Changing dates:** reserve the new period first, cancel the old one only if that worked, in one locked step,
   so the customer never loses the old slot.
 - **Upgrade when a type is full** (no sedan, but an SUV for the same price): try the next type up.
@@ -181,6 +183,9 @@ Each of these is real, but would add breadth rather than depth. How I would do t
 ## Known limitations
 
 - **One process, in memory.** The lock only protects one JVM, and data is lost on restart.
+- **Pickup does not check that a car is physically there.** The count guarantees a car when everyone keeps
+  to the margin. If a customer is more than 1 hour late, the next one still "picks up"; finding another car
+  is the staff's job (see above).
 - **Lock per type** handles all bookings of one type one after another. Fine for one office; a busy system
   would lock per type *and* location, or let the database decide (below).
 - **The count reads all of a type's reservations** (O(n log n)). Old reservations are never removed; a real
@@ -188,17 +193,19 @@ Each of these is real, but would add breadth rather than depth. How I would do t
 
 ## How this would look in production
 
-- **The database decides.** One row per reservation. To prevent overbooking across many servers: lock the
-  type's row (`SELECT … FOR UPDATE`) and run the same peak check inside the transaction, or keep one row per
-  day and type with a `CHECK (taken <= cars)` constraint. (A PostgreSQL exclusion constraint works directly
-  only when reserving a specific car.)
+- **The database decides.** One row per reservation. To prevent overbooking across many servers, every
+  operation that changes free cars (reserve, cancel, pickup, return, no-show) first locks the row of that fleet
+  type (`SELECT … FOR UPDATE`). Inside the same transaction it loads the overlapping reservations, runs
+  the same peak check, and writes only if a car is free. A counter per day and type would not work here: rentals
+  start at any hour, so a car back at 08:00 can leave again at 14:00 on the same day. (A PostgreSQL exclusion
+  constraint works directly only when reserving a specific car.)
 - **Idempotency key** on every request, so a retry after a timeout does not book twice.
-- **Audit trail:** every step (reserved, refused, picked up, returned, no-show, broken, repaired) is written as
+- **Audit trail:** every step (reserved, refused, cancelled, picked up, returned, no-show) is written as
   an event in the same transaction (transactional outbox) and sent on to billing and fleet services.
-- **Monitoring:** refusals by reason, no-shows, breakdowns, time spent waiting for the lock; a trace id on
+- **Monitoring:** refusals by reason, no-shows, time spent waiting for the lock; a trace id on
   every request.
 
 ## Use of AI
 
 I used Claude as a pair programmer for the code and tests. I set the requirements, reviewed every decision,
-and added the rules for cleaning, late and early returns, no-shows and broken cars.
+and added the rules for cleaning, late and early returns and no-shows.
