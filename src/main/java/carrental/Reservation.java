@@ -86,7 +86,9 @@ public record Reservation(UUID id, CarType type, RentalPeriod period, Status sta
                     period.end().plus(rules.lateReturn()).plus(rules.cleaningFor(type))));
             case RETURNED -> {
                 Instant free = returnedAt.plus(rules.cleaningFor(type));
-                yield free.isAfter(period.start()) ? Optional.of(new RentalPeriod(period.start(), free)) : Optional.empty();
+                yield free.isAfter(period.start())
+                        ? Optional.of(new RentalPeriod(period.start(), free))
+                        : Optional.empty();
             }
             case NO_SHOW, CANCELLED -> Optional.empty();
         };

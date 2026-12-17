@@ -23,9 +23,11 @@ import java.util.Objects;
  * <p>Cleaning can differ per car type (a van may take longer): {@code STANDARD.withCleaning(CarType.VAN,
  * Duration.ofHours(2))}. Types without their own value use the default {@code cleaning}.
  */
-public record RentalRules(Duration cleaning, Duration lateReturn, Duration noShowAfter, Map<CarType, Duration> cleaningByType) {
+public record RentalRules(Duration cleaning, Duration lateReturn, Duration noShowAfter,
+                          Map<CarType, Duration> cleaningByType) {
 
-    public static final RentalRules STANDARD = new RentalRules(Duration.ofHours(1), Duration.ofHours(1), Duration.ofHours(1));
+    public static final RentalRules STANDARD =
+            new RentalRules(Duration.ofHours(1), Duration.ofHours(1), Duration.ofHours(1));
     /** No cleaning and no late margin, so rentals can follow back to back; the 1 hour pickup limit stays. */
     public static final RentalRules NO_BUFFER = new RentalRules(Duration.ZERO, Duration.ZERO, Duration.ofHours(1));
 
@@ -46,7 +48,9 @@ public record RentalRules(Duration cleaning, Duration lateReturn, Duration noSho
         if (noShowAfter.isZero()) {
             throw new IllegalArgumentException("noShowAfter must be more than zero, or nobody could pick a car up");
         }
-        cleaningByType = cleaningByType.isEmpty() ? Map.of() : Collections.unmodifiableMap(new EnumMap<>(cleaningByType));
+        cleaningByType = cleaningByType.isEmpty()
+                ? Map.of()
+                : Collections.unmodifiableMap(new EnumMap<>(cleaningByType));
     }
 
     /** The same rules, but this car type takes {@code time} to clean. */

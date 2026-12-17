@@ -190,8 +190,9 @@ final class CarPool {
      * (sweep line): each period that overlaps the window gives +1 where it starts and -1 where it ends. Walking
      * these events in time order with a running total gives the number taken after each change; the largest total
      * is the answer. A period may start before the window: that is fine, because every period kept here still
-     * runs at the window's start, so before it the total only goes up and never passes its value at the start. At the same moment a car coming free (-1) counts
-     * before one being taken (+1), so a car free at 12:00 can leave at 12:00. O(n log n) for n periods.
+     * runs at the window's start, so before it the total only goes up and never passes its value at the start.
+     * At the same moment a car coming free (-1) counts before one being taken (+1), so a car free at 12:00 can
+     * leave at 12:00. O(n log n) for n periods.
      */
     static int peakTaken(List<RentalPeriod> taken, RentalPeriod window) {
         record Event(Instant at, int change) {

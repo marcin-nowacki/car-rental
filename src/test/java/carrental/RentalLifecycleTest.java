@@ -139,7 +139,7 @@ class RentalLifecycleTest {
         void aReturnWithinTheMarginChangesNothingForTheNextCustomer() {
             var agency = agency(CarType.VAN, 1);
             Reservation first = confirmed(agency.reserve(CarType.VAN, march(10, 9, 0), 1));   // back 11th 09:00
-            confirmed(agency.reserve(CarType.VAN, march(11, 11, 0), 1));                     // planned with 2 h after it
+            confirmed(agency.reserve(CarType.VAN, march(11, 11, 0), 1));   // planned with 2 h after it
             clock.set(march(10, 9, 0));
             agency.pickUp(first.id());
             clock.set(march(11, 9, 50));   // 50 minutes late: inside the 1 h margin
@@ -225,8 +225,9 @@ class RentalLifecycleTest {
         void aVanCanTakeLongerToCleanThanTheOthers() {
             var rules = RentalRules.STANDARD.withCleaning(CarType.VAN, Duration.ofHours(3));
             var agency = new RentalAgency(new Fleet(Map.of(CarType.VAN, 1, CarType.SEDAN, 1)), clock, rules);
-            confirmed(agency.reserve(CarType.VAN, march(10, 10, 0), 1));     // van back 11th 10:00, +1 h margin +3 h cleaning
-            confirmed(agency.reserve(CarType.SEDAN, march(10, 10, 0), 1));   // sedan: +1 h margin +1 h cleaning (default)
+            // van back 11th 10:00, then +1 h margin +3 h cleaning; sedan: +1 h margin +1 h cleaning (default)
+            confirmed(agency.reserve(CarType.VAN, march(10, 10, 0), 1));
+            confirmed(agency.reserve(CarType.SEDAN, march(10, 10, 0), 1));
             assertInstanceOf(Rejected.class, agency.reserve(CarType.VAN, march(11, 13, 59), 1));
             confirmed(agency.reserve(CarType.VAN, march(11, 14, 0), 1));
             confirmed(agency.reserve(CarType.SEDAN, march(11, 12, 0), 1));
@@ -250,7 +251,8 @@ class RentalLifecycleTest {
             var rules = RentalRules.STANDARD.withCleaning(CarType.VAN, Duration.ofHours(3));
             assertEquals(Duration.ofHours(3), rules.cleaningFor(CarType.VAN));
             assertEquals(Duration.ofHours(1), rules.cleaningFor(CarType.SUV));
-            assertEquals(Duration.ofHours(1), RentalRules.STANDARD.cleaningFor(CarType.VAN));   // the original is unchanged
+            // the original is unchanged
+            assertEquals(Duration.ofHours(1), RentalRules.STANDARD.cleaningFor(CarType.VAN));
             assertThrows(IllegalArgumentException.class, () -> rules.withCleaning(CarType.SUV, Duration.ofHours(-1)));
         }
     }

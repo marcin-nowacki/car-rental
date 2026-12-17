@@ -244,7 +244,8 @@ class RentalAgencyTest {
 
         @Test
         void negativeTimesAreRefused() {
-            assertThrows(IllegalArgumentException.class, () -> new RentalRules(Duration.ofHours(-1), Duration.ZERO, Duration.ZERO));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new RentalRules(Duration.ofHours(-1), Duration.ZERO, Duration.ZERO));
         }
     }
 
