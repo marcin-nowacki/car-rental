@@ -7,6 +7,22 @@ number of days, and each type has a limited number of cars. Plain Java 21, no fr
 mvn test
 ```
 
+## Requirements and my assumptions
+
+**Given by the exercise:** reserve a car of a given type (Sedan, SUV, Van) at a date and time for a number of
+days; each type has a limited number of cars; unit tests.
+
+**Assumed by me** (each is explained below):
+
+- One office with roughly 20 cars and modest traffic (see *Scope and performance*).
+- A reservation is for a type; the actual car is handed out at pickup (section 1).
+- After each rental: 1 hour for cleaning and 1 hour margin for a late return; cleaning can differ per type
+  (section 4).
+- A customer who has not picked the car up 1 hour after the start is a no-show and loses the car (section 4).
+- Cancel is possible only before pickup; cancelled reservations stay on record (section 4).
+- "N days" means calendar days in the office's time zone (section 3).
+- No customers, prices or payment (see *What I deliberately did not build*).
+
 ## What I chose to go deep on
 
 The exercise is small, so I kept the model small. I spent the time on the places where a rental system can
@@ -203,8 +219,8 @@ so its cost grows with history, not with the number of cars. For a larger worklo
 
 1. **Measure first:** response times, the number of reservations scanned per request and time spent waiting
    for each pool lock.
-2. **If historical scans dominated:** move finished reservations (returned and cleaned, no-shows, cancelled, past) out of
-   the pool into an archive, so a check only scans current and future bookings.
+2. **If historical scans dominated:** move finished reservations (returned and cleaned, no-shows, cancelled,
+   past) out of the pool into an archive, so a check only scans current and future bookings.
 3. **At a real scale:** reservations in a database with an index on the blocked period, so the database returns
    only the bookings that overlap the requested window. No hand-written interval tree.
 
